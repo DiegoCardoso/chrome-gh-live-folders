@@ -2,6 +2,7 @@
 
 import {
   fetchAllPRs,
+  fetchIssues,
   getUsername,
   getLoginUrl,
   NotSignedInError,
@@ -12,23 +13,25 @@ const ALARM_NAME = 'sync-prs';
 
 chrome.runtime.onInstalled.addListener(async details => {
   await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+  await migrateStorage();
   chrome.alarms.create(ALARM_NAME, { periodInMinutes: POLL_INTERVAL_MINUTES });
-  syncPRs();
+  syncAll();
   if (details.reason === 'install') {
     chrome.tabs.create({ url: chrome.runtime.getURL('src/onboarding/onboarding.html') });
   }
 });
 
 chrome.runtime.onStartup.addListener(async () => {
+  await migrateStorage();
   const existing = await chrome.alarms.get(ALARM_NAME);
   if (!existing) {
     chrome.alarms.create(ALARM_NAME, { periodInMinutes: POLL_INTERVAL_MINUTES });
   }
-  syncPRs();
+  syncAll();
 });
 
 chrome.alarms.onAlarm.addListener(alarm => {
-  if (alarm.name === ALARM_NAME) syncPRs();
+  if (alarm.name === ALARM_NAME) syncAll();
 });
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -42,27 +45,27 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 async function handleMessage(message) {
   switch (message?.type) {
     case 'sync':
-      await syncPRs();
+      await syncAll();
       return { ok: true };
     case 'getState':
       return { ok: true, state: await getFullState() };
     case 'hidePR': {
-      const { hiddenPRs = [] } = await chrome.storage.local.get('hiddenPRs');
-      if (!hiddenPRs.some(pr => pr.id === message.pr.id)) {
-        hiddenPRs.push(message.pr);
-        await chrome.storage.local.set({ hiddenPRs });
+      const { hiddenItems = [] } = await chrome.storage.local.get('hiddenItems');
+      if (!hiddenItems.some(item => item.id === message.pr.id)) {
+        hiddenItems.push(message.pr);
+        await chrome.storage.local.set({ hiddenItems });
       }
       return { ok: true };
     }
     case 'restorePR': {
-      const { hiddenPRs = [] } = await chrome.storage.local.get('hiddenPRs');
+      const { hiddenItems = [] } = await chrome.storage.local.get('hiddenItems');
       await chrome.storage.local.set({
-        hiddenPRs: hiddenPRs.filter(pr => pr.id !== message.id),
+        hiddenItems: hiddenItems.filter(item => item.id !== message.id),
       });
       return { ok: true };
     }
     case 'restoreAllPRs':
-      await chrome.storage.local.set({ hiddenPRs: [] });
+      await chrome.storage.local.set({ hiddenItems: [] });
       return { ok: true };
     case 'setFolderState': {
       const { folderState = {} } = await chrome.storage.local.get('folderState');
@@ -74,7 +77,7 @@ async function handleMessage(message) {
       await chrome.storage.local.set({
         excludedRepos: (message.excludedRepos ?? []).slice().sort(),
       });
-      syncPRs();
+      syncAll();
       return { ok: true };
     case 'setDensity':
       await chrome.storage.local.set({ density: message.density });
@@ -87,50 +90,99 @@ async function handleMessage(message) {
   }
 }
 
-async function syncPRs() {
-  const { excludedRepos = [] } = await chrome.storage.local.get('excludedRepos');
-  try {
-    const [{ prs, activeRepos }, githubUsername] = await Promise.all([
-      fetchAllPRs({ excludedRepos }),
-      getUsername(),
-    ]);
-    await chrome.storage.local.set({
-      prs,
-      activeRepos,
-      githubUsername,
-      lastSyncAt: Date.now(),
-      lastSyncError: null,
-    });
-  } catch (error) {
-    const message = error instanceof NotSignedInError ? 'not-signed-in' : error.message;
-    await chrome.storage.local.set({
-      lastSyncError: message,
-      lastSyncAt: Date.now(),
-    });
-    console.warn('Sync failed:', error);
+async function migrateStorage() {
+  const data = await chrome.storage.local.get(['hiddenPRs', 'hiddenItems']);
+  if (Array.isArray(data.hiddenPRs) && !Array.isArray(data.hiddenItems)) {
+    await chrome.storage.local.set({ hiddenItems: data.hiddenPRs });
+    await chrome.storage.local.remove('hiddenPRs');
   }
+}
+
+async function syncAll() {
+  const { excludedRepos = [] } = await chrome.storage.local.get('excludedRepos');
+
+  const usernamePromise = getUsername().catch(() => null);
+  const [prsResult, issuesResult] = await Promise.allSettled([
+    fetchAllPRs({ excludedRepos }),
+    fetchIssues({ excludedRepos }),
+  ]);
+  const githubUsername = await usernamePromise;
+
+  // Global not-signed-in supersedes per-slice errors.
+  const notSignedIn =
+    (prsResult.status === 'rejected' && prsResult.reason instanceof NotSignedInError) ||
+    (issuesResult.status === 'rejected' && issuesResult.reason instanceof NotSignedInError);
+
+  if (notSignedIn) {
+    await chrome.storage.local.set({
+      lastSyncError: 'not-signed-in',
+      lastSyncAt: Date.now(),
+      githubUsername,
+    });
+    return;
+  }
+
+  const update = {
+    lastSyncAt: Date.now(),
+    lastSyncError: null,
+    githubUsername,
+  };
+
+  if (prsResult.status === 'fulfilled') {
+    update.prs = prsResult.value.prs;
+    update.prsError = null;
+  } else {
+    update.prsError = prsResult.reason?.message ?? String(prsResult.reason);
+    console.warn('PR sync failed:', prsResult.reason);
+  }
+
+  if (issuesResult.status === 'fulfilled') {
+    update.issues = issuesResult.value.issues;
+    update.issuesError = null;
+  } else {
+    update.issuesError = issuesResult.reason?.message ?? String(issuesResult.reason);
+    console.warn('Issue sync failed:', issuesResult.reason);
+  }
+
+  // Union of all repos seen across all slices for the options page filter.
+  const prRepos     = prsResult.status === 'fulfilled' ? prsResult.value.activeRepos     : [];
+  const issueRepos  = issuesResult.status === 'fulfilled' ? issuesResult.value.activeRepos : [];
+  update.activeRepos = Array.from(new Set([...prRepos, ...issueRepos])).sort();
+
+  await chrome.storage.local.set(update);
 }
 
 async function getFullState() {
   const data = await chrome.storage.local.get([
     'prs',
+    'issues',
     'activeRepos',
     'githubUsername',
     'lastSyncAt',
     'lastSyncError',
+    'prsError',
+    'issuesError',
     'folderState',
-    'hiddenPRs',
+    'hiddenItems',
     'excludedRepos',
     'density',
   ]);
   return {
     prs: data.prs ?? { authored: [], reviewRequested: [], reviewed: [] },
+    issues: data.issues ?? [],
     activeRepos: data.activeRepos ?? [],
     githubUsername: data.githubUsername ?? null,
     lastSyncAt: data.lastSyncAt ?? null,
     lastSyncError: data.lastSyncError ?? null,
-    folderState: data.folderState ?? { authored: true, reviewRequested: true, reviewed: true },
-    hiddenPRs: data.hiddenPRs ?? [],
+    prsError: data.prsError ?? null,
+    issuesError: data.issuesError ?? null,
+    folderState: data.folderState ?? {
+      authored: true,
+      reviewRequested: true,
+      reviewed: true,
+      issuesAssigned: true,
+    },
+    hiddenItems: data.hiddenItems ?? [],
     excludedRepos: data.excludedRepos ?? [],
     density: data.density ?? 'comfortable',
   };

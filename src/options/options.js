@@ -91,7 +91,7 @@ async function toggleRepo(repo, included) {
 }
 
 function renderHidden() {
-  const hidden = state.hiddenPRs ?? [];
+  const hidden = state.hiddenItems ?? [];
   els.hiddenList.replaceChildren();
   els.hiddenEmpty.hidden = hidden.length > 0;
   els.restoreAll.disabled = hidden.length === 0;

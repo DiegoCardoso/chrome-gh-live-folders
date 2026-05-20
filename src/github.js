@@ -1,17 +1,21 @@
 // GitHub fetcher — cookie piggyback.
 // Mirrors the approach Arc and Zen-native use: fetch github.com with the
-// browser's existing session cookies, parse the JSON the new /pulls UI returns.
+// browser's existing session cookies, parse the JSON the new dashboard UIs return.
 
-const PULLS_URL = 'https://github.com/pulls';
-const LOGIN_URL = 'https://github.com/login';
+const PULLS_URL  = 'https://github.com/pulls';
+const ISSUES_URL = 'https://github.com/issues/assigned';
+const LOGIN_URL  = 'https://github.com/login';
 
-const BASE_QUERY = 'is:pr is:open sort:updated-desc';
+const PR_BASE_QUERY    = 'is:pr is:open sort:updated-desc';
+const ISSUE_BASE_QUERY = 'is:issue is:open sort:updated-desc';
 
-const FOLDER_QUERIES = {
+const PR_FOLDER_QUERIES = {
   authored:        'author:@me',
   reviewRequested: 'review-requested:@me',
   reviewed:        'reviewed-by:@me -author:@me',
 };
+
+const ISSUE_FILTER = 'assignee:@me';
 
 export class NotSignedInError extends Error {
   constructor() {
@@ -33,16 +37,13 @@ export async function getUsername() {
 }
 
 export async function fetchAllPRs({ excludedRepos = [] } = {}) {
-  const exclude = excludedRepos
-    .filter(r => r && r.trim())
-    .map(r => `-repo:${r.trim()}`)
-    .join(' ');
+  const exclude = repoExcludeClause(excludedRepos);
 
   const entries = await Promise.all(
-    Object.entries(FOLDER_QUERIES).map(async ([key, filter]) => {
-      const q = `${BASE_QUERY} ${filter}${exclude ? ' ' + exclude : ''}`;
-      const items = await fetchFolder(q);
-      return [key, items];
+    Object.entries(PR_FOLDER_QUERIES).map(async ([key, filter]) => {
+      const q = `${PR_BASE_QUERY} ${filter}${exclude}`;
+      const raw = await fetchDashboard(PULLS_URL, q, 'pullsDashboardSurfaceContentRoute', 'pull-requests');
+      return [key, raw.map(toPR)];
     })
   );
 
@@ -51,11 +52,29 @@ export async function fetchAllPRs({ excludedRepos = [] } = {}) {
   for (const items of Object.values(result)) {
     for (const pr of items) activeRepos.add(pr.repository);
   }
-  return { prs: result, activeRepos: Array.from(activeRepos).sort() };
+  return { prs: result, activeRepos: Array.from(activeRepos) };
 }
 
-async function fetchFolder(query) {
-  const url = new URL(PULLS_URL);
+export async function fetchIssues({ excludedRepos = [] } = {}) {
+  const exclude = repoExcludeClause(excludedRepos);
+  const q = `${ISSUE_BASE_QUERY} ${ISSUE_FILTER}${exclude}`;
+  const raw = await fetchDashboard(ISSUES_URL, q, 'issuesDashboardSurfaceContentRoute', 'issues');
+  const issues = raw.map(toIssue);
+  const activeRepos = new Set();
+  for (const item of issues) activeRepos.add(item.repository);
+  return { issues, activeRepos: Array.from(activeRepos) };
+}
+
+function repoExcludeClause(repos) {
+  const trimmed = repos
+    .filter(r => r && r.trim())
+    .map(r => `-repo:${r.trim()}`)
+    .join(' ');
+  return trimmed ? ' ' + trimmed : '';
+}
+
+async function fetchDashboard(baseUrl, query, payloadKey, uiKind) {
+  const url = new URL(baseUrl);
   url.searchParams.set('q', query);
 
   const response = await fetch(url.href, {
@@ -73,25 +92,38 @@ async function fetchFolder(query) {
     payload = JSON.parse(text);
   } catch {
     throw new Error(
-      'GitHub returned HTML instead of JSON. ' +
-      'Make sure the new pull requests UI is enabled in your account.'
+      `GitHub returned HTML instead of JSON for the ${uiKind} dashboard. ` +
+      `Make sure the new ${uiKind} UI is enabled in your account.`
     );
   }
 
-  const results = payload?.payload?.pullsDashboardSurfaceContentRoute?.results;
-  if (!Array.isArray(results)) return [];
-
-  return results.map(toPR);
+  const results = payload?.payload?.[payloadKey]?.results;
+  return Array.isArray(results) ? results : [];
 }
 
 function toPR(raw) {
   return {
     id:         `${raw.repoNameWithOwner}#${raw.number}`,
+    type:       'pr',
     number:     raw.number,
     title:      raw.title,
     url:        raw.permalink ?? `https://github.com/${raw.repoNameWithOwner}/pull/${raw.number}`,
     state:      raw.state ?? 'OPEN',
     isDraft:    !!raw.isDraft,
+    repository: raw.repoNameWithOwner,
+    author:     raw.author?.displayLogin ?? raw.author?.login ?? 'unknown',
+    updatedAt:  raw.updatedAt ?? null,
+  };
+}
+
+function toIssue(raw) {
+  return {
+    id:         `${raw.repoNameWithOwner}#${raw.number}`,
+    type:       'issue',
+    number:     raw.number,
+    title:      raw.title,
+    url:        raw.permalink ?? `https://github.com/${raw.repoNameWithOwner}/issues/${raw.number}`,
+    state:      raw.state ?? 'OPEN',
     repository: raw.repoNameWithOwner,
     author:     raw.author?.displayLogin ?? raw.author?.login ?? 'unknown',
     updatedAt:  raw.updatedAt ?? null,

@@ -3,7 +3,8 @@
 
 import { icon } from '../icons.js';
 
-const FOLDER_KEYS = ['authored', 'reviewRequested', 'reviewed'];
+const FOLDER_KEYS = ['authored', 'reviewRequested', 'reviewed', 'issuesAssigned'];
+const PR_FOLDER_KEYS = new Set(['authored', 'reviewRequested', 'reviewed']);
 const TOAST_TIMEOUT_MS = 5000;
 const HIDE_FALLBACK_MS = 250;
 
@@ -58,7 +59,6 @@ async function triggerSync() {
   if (isSyncing) return;
   setSyncing(true);
   await chrome.runtime.sendMessage({ type: 'sync' });
-  // sync sets lastSyncAt — storage.onChanged will re-render and clear is-syncing
 }
 
 function setSyncing(syncing) {
@@ -121,16 +121,16 @@ function renderEmptyState() {
     els.error.hidden = true;
     return;
   }
-  if (state.lastSyncError) {
+  if (state.prsError) {
     els.error.hidden = false;
-    els.errorMsg.textContent = state.lastSyncError;
+    els.errorMsg.textContent = `PR sync failed: ${state.prsError}`;
   } else {
     els.error.hidden = true;
   }
 }
 
 function renderFolders() {
-  const hiddenIds = new Set((state.hiddenPRs ?? []).map(pr => pr.id));
+  const hiddenIds = new Set((state.hiddenItems ?? []).map(item => item.id));
   const firstSync = state.lastSyncAt == null && !state.lastSyncError;
 
   for (const key of FOLDER_KEYS) {
@@ -146,24 +146,33 @@ function renderFolders() {
       continue;
     }
 
-    const visible = (state.prs?.[key] ?? []).filter(pr => !hiddenIds.has(pr.id));
-    const sorted  = sortPRs(visible);
+    const folderItems = itemsForFolder(key);
+    const visible = folderItems.filter(item => !hiddenIds.has(item.id));
+    const sorted  = sortItems(visible, key);
 
     countEl.textContent = sorted.length > 0 ? String(sorted.length) : '';
-    itemsEl.replaceChildren(...sorted.map(renderPR));
 
-    if (sorted.length === 0) {
-      const empty = document.createElement('li');
-      empty.className = 'folder-empty';
-      empty.textContent = 'No items';
-      itemsEl.appendChild(empty);
+    const children = [];
+    const folderError = key === 'issuesAssigned' ? state.issuesError : null;
+    if (folderError) children.push(renderFolderError(folderError));
+    children.push(...sorted.map(renderItem));
+    if (sorted.length === 0 && !folderError) {
+      children.push(renderEmptyRow());
     }
+    itemsEl.replaceChildren(...children);
   }
 }
 
-function sortPRs(prs) {
-  const drafts    = prs.filter(pr => pr.isDraft);
-  const nonDrafts = prs.filter(pr => !pr.isDraft);
+function itemsForFolder(key) {
+  if (key === 'issuesAssigned') return state.issues ?? [];
+  return state.prs?.[key] ?? [];
+}
+
+function sortItems(items, key) {
+  if (!PR_FOLDER_KEYS.has(key)) return items;
+  // PRs: drafts to bottom.
+  const drafts    = items.filter(pr => pr.isDraft);
+  const nonDrafts = items.filter(pr => !pr.isDraft);
   return [...nonDrafts, ...drafts];
 }
 
@@ -175,9 +184,24 @@ function skeletonRows(count) {
   return out;
 }
 
-function renderPR(pr) {
+function renderFolderError(message) {
+  const li = document.createElement('li');
+  li.className = 'folder-error';
+  li.textContent = message;
+  return li;
+}
+
+function renderEmptyRow() {
+  const empty = document.createElement('li');
+  empty.className = 'folder-empty';
+  empty.textContent = 'No items';
+  return empty;
+}
+
+function renderItem(item) {
   const node = els.prTemplate.content.firstElementChild.cloneNode(true);
-  if (pr.isDraft) node.classList.add('is-draft');
+  if (item.type === 'pr' && item.isDraft) node.classList.add('is-draft');
+  if (item.type === 'issue') node.classList.add('is-issue');
 
   const link    = node.querySelector('.pr-link');
   const iconEl  = node.querySelector('[data-icon]');
@@ -186,29 +210,41 @@ function renderPR(pr) {
   const number  = node.querySelector('.pr-number');
   const hide    = node.querySelector('.pr-hide');
 
-  link.href = pr.url;
-  iconEl.innerHTML = icon(pr.isDraft ? 'git-pull-request-draft' : 'git-pull-request');
-  title.textContent = pr.title;
+  link.href = item.url;
+  iconEl.innerHTML = icon(iconNameFor(item));
+  title.textContent = item.title;
 
-  const relTime = formatShortRelative(pr.updatedAt);
-  metaL.textContent = relTime ? `${pr.repository} · ${relTime}` : pr.repository;
-  number.textContent = `#${pr.number}`;
+  const relTime = formatShortRelative(item.updatedAt);
+  metaL.textContent = relTime ? `${item.repository} · ${relTime}` : item.repository;
+  number.textContent = `#${item.number}`;
 
   hide.addEventListener('click', event => {
     event.preventDefault();
     event.stopPropagation();
-    handleHide(node, pr);
+    handleHide(node, item);
   });
 
   return node;
 }
 
-function handleHide(li, pr) {
-  showToast(pr);
+function iconNameFor(item) {
+  if (item.type === 'issue') return 'issue-opened';
+  if (item.isDraft) return 'git-pull-request-draft';
+  return 'git-pull-request';
+}
+
+function handleHide(li, item) {
+  showToast(item);
 
   const send = () => chrome.runtime.sendMessage({
     type: 'hidePR',
-    pr: { id: pr.id, title: pr.title, number: pr.number, repository: pr.repository },
+    pr: {
+      id: item.id,
+      title: item.title,
+      number: item.number,
+      repository: item.repository,
+      type: item.type,
+    },
   });
 
   if (reducedMotion.matches) {
@@ -229,14 +265,14 @@ function handleHide(li, pr) {
   li.classList.add('is-removing');
 }
 
-function showToast(pr) {
+function showToast(item) {
   const toast = document.createElement('div');
   toast.className = 'toast';
   toast.setAttribute('role', 'status');
 
   const msg = document.createElement('span');
   msg.className = 'toast-message';
-  msg.textContent = `Hidden #${pr.number} from ${pr.repository}`;
+  msg.textContent = `Hidden #${item.number} from ${item.repository}`;
 
   const undo = document.createElement('button');
   undo.className = 'toast-action';
@@ -251,7 +287,7 @@ function showToast(pr) {
   };
 
   undo.addEventListener('click', () => {
-    chrome.runtime.sendMessage({ type: 'restorePR', id: pr.id });
+    chrome.runtime.sendMessage({ type: 'restorePR', id: item.id });
     dismiss();
   });
 
@@ -265,8 +301,8 @@ function renderSyncStatus() {
     els.syncStatus.textContent = '';
     return;
   }
-  if (state.lastSyncError) {
-    els.syncStatus.textContent = `Sync failed`;
+  if (state.prsError || state.issuesError) {
+    els.syncStatus.textContent = 'Sync had errors';
     return;
   }
   if (!state.lastSyncAt) {
