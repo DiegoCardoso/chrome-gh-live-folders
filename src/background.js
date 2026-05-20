@@ -76,6 +76,9 @@ async function handleMessage(message) {
       });
       syncPRs();
       return { ok: true };
+    case 'setDensity':
+      await chrome.storage.local.set({ density: message.density });
+      return { ok: true };
     case 'openSignIn':
       await chrome.tabs.create({ url: getLoginUrl() });
       return { ok: true };
@@ -118,6 +121,7 @@ async function getFullState() {
     'folderState',
     'hiddenPRs',
     'excludedRepos',
+    'density',
   ]);
   return {
     prs: data.prs ?? { authored: [], reviewRequested: [], reviewed: [] },
@@ -128,5 +132,6 @@ async function getFullState() {
     folderState: data.folderState ?? { authored: true, reviewRequested: true, reviewed: true },
     hiddenPRs: data.hiddenPRs ?? [],
     excludedRepos: data.excludedRepos ?? [],
+    density: data.density ?? 'comfortable',
   };
 }

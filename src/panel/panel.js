@@ -1,10 +1,18 @@
 // Side panel — reads state from chrome.storage.local, renders folders,
 // reacts to user clicks by messaging the service worker.
 
+import { icon } from '../icons.js';
+
 const FOLDER_KEYS = ['authored', 'reviewRequested', 'reviewed'];
+const TOAST_TIMEOUT_MS = 5000;
+const HIDE_FALLBACK_MS = 250;
+
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 const els = {
-  user:       document.getElementById('user-label'),
+  body:       document.body,
+  avatar:     document.getElementById('avatar'),
+  username:   document.getElementById('username'),
   empty:      document.getElementById('empty-state'),
   error:      document.getElementById('error-state'),
   errorMsg:   document.getElementById('error-message'),
@@ -13,10 +21,13 @@ const els = {
   btnRefresh: document.getElementById('btn-refresh'),
   btnSettings:document.getElementById('btn-settings'),
   btnSignIn:  document.getElementById('btn-sign-in'),
-  template:   document.getElementById('pr-item-template'),
+  prTemplate: document.getElementById('pr-item-template'),
+  skTemplate: document.getElementById('skeleton-row-template'),
+  toasts:     document.getElementById('toast-container'),
 };
 
 let state = null;
+let isSyncing = false;
 
 init();
 
@@ -24,17 +35,12 @@ async function init() {
   bindControls();
   chrome.storage.onChanged.addListener(handleStorageChange);
   await refreshFromBackground();
-  await chrome.runtime.sendMessage({ type: 'sync' });
+  triggerSync();
 }
 
 function bindControls() {
-  els.btnRefresh.addEventListener('click', async () => {
-    els.syncStatus.textContent = 'Syncing…';
-    await chrome.runtime.sendMessage({ type: 'sync' });
-  });
-  els.btnSettings.addEventListener('click', () => {
-    chrome.runtime.openOptionsPage();
-  });
+  els.btnRefresh.addEventListener('click', triggerSync);
+  els.btnSettings.addEventListener('click', () => chrome.runtime.openOptionsPage());
   els.btnSignIn.addEventListener('click', () => {
     chrome.runtime.sendMessage({ type: 'openSignIn' });
   });
@@ -48,6 +54,18 @@ function bindControls() {
   }
 }
 
+async function triggerSync() {
+  if (isSyncing) return;
+  setSyncing(true);
+  await chrome.runtime.sendMessage({ type: 'sync' });
+  // sync sets lastSyncAt — storage.onChanged will re-render and clear is-syncing
+}
+
+function setSyncing(syncing) {
+  isSyncing = syncing;
+  els.btnRefresh.classList.toggle('is-syncing', syncing);
+}
+
 async function refreshFromBackground() {
   const response = await chrome.runtime.sendMessage({ type: 'getState' });
   if (response?.ok) {
@@ -57,8 +75,7 @@ async function refreshFromBackground() {
 }
 
 function handleStorageChange(changes, area) {
-  if (area !== 'local') return;
-  if (!state) return;
+  if (area !== 'local' || !state) return;
   let dirty = false;
   for (const [key, change] of Object.entries(changes)) {
     if (key in state) {
@@ -66,11 +83,16 @@ function handleStorageChange(changes, area) {
       dirty = true;
     }
   }
-  if (dirty) render();
+  if (dirty) {
+    if (changes.lastSyncAt || changes.lastSyncError) setSyncing(false);
+    render();
+  }
 }
 
 function render() {
   if (!state) return;
+
+  els.body.dataset.density = state.density ?? 'comfortable';
 
   renderHeader();
   renderFolders();
@@ -79,9 +101,15 @@ function render() {
 }
 
 function renderHeader() {
-  els.user.textContent = state.githubUsername
-    ? `Signed in as @${state.githubUsername}`
-    : 'GitHub Live Folders';
+  const username = state.githubUsername;
+  if (username) {
+    els.avatar.src = `https://github.com/${encodeURIComponent(username)}.png?size=48`;
+    els.avatar.hidden = false;
+    els.username.textContent = `@${username}`;
+  } else {
+    els.avatar.hidden = true;
+    els.username.textContent = 'GitHub Live Folders';
+  }
 }
 
 function renderEmptyState() {
@@ -102,7 +130,8 @@ function renderEmptyState() {
 }
 
 function renderFolders() {
-  const hiddenIds = new Set(state.hiddenPRs.map(pr => pr.id));
+  const hiddenIds = new Set((state.hiddenPRs ?? []).map(pr => pr.id));
+  const firstSync = state.lastSyncAt == null && !state.lastSyncError;
 
   for (const key of FOLDER_KEYS) {
     const folderEl = els.folders.querySelector(`.folder[data-folder="${key}"]`);
@@ -111,11 +140,18 @@ function renderFolders() {
     const open = state.folderState?.[key] !== false;
     folderEl.dataset.open = String(open);
 
-    const visible = (state.prs?.[key] ?? []).filter(pr => !hiddenIds.has(pr.id));
-    const sorted = sortPRs(visible);
+    if (firstSync) {
+      countEl.textContent = '';
+      itemsEl.replaceChildren(...skeletonRows(3));
+      continue;
+    }
 
-    countEl.textContent = `(${sorted.length})`;
+    const visible = (state.prs?.[key] ?? []).filter(pr => !hiddenIds.has(pr.id));
+    const sorted  = sortPRs(visible);
+
+    countEl.textContent = sorted.length > 0 ? String(sorted.length) : '';
     itemsEl.replaceChildren(...sorted.map(renderPR));
+
     if (sorted.length === 0) {
       const empty = document.createElement('li');
       empty.className = 'folder-empty';
@@ -131,35 +167,110 @@ function sortPRs(prs) {
   return [...nonDrafts, ...drafts];
 }
 
+function skeletonRows(count) {
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    out.push(els.skTemplate.content.firstElementChild.cloneNode(true));
+  }
+  return out;
+}
+
 function renderPR(pr) {
-  const node = els.template.content.firstElementChild.cloneNode(true);
+  const node = els.prTemplate.content.firstElementChild.cloneNode(true);
   if (pr.isDraft) node.classList.add('is-draft');
-  const link   = node.querySelector('.pr-link');
-  const title  = node.querySelector('.pr-title');
-  const repo   = node.querySelector('.pr-repo');
-  const number = node.querySelector('.pr-number');
-  const hide   = node.querySelector('.pr-hide');
+
+  const link    = node.querySelector('.pr-link');
+  const iconEl  = node.querySelector('[data-icon]');
+  const title   = node.querySelector('.pr-title');
+  const metaL   = node.querySelector('.pr-meta-left');
+  const number  = node.querySelector('.pr-number');
+  const hide    = node.querySelector('.pr-hide');
 
   link.href = pr.url;
+  iconEl.innerHTML = icon(pr.isDraft ? 'git-pull-request-draft' : 'git-pull-request');
   title.textContent = pr.title;
-  repo.textContent = pr.repository;
+
+  const relTime = formatShortRelative(pr.updatedAt);
+  metaL.textContent = relTime ? `${pr.repository} · ${relTime}` : pr.repository;
   number.textContent = `#${pr.number}`;
 
   hide.addEventListener('click', event => {
     event.preventDefault();
     event.stopPropagation();
-    chrome.runtime.sendMessage({
-      type: 'hidePR',
-      pr: { id: pr.id, title: pr.title, number: pr.number, repository: pr.repository },
-    });
+    handleHide(node, pr);
   });
 
   return node;
 }
 
+function handleHide(li, pr) {
+  showToast(pr);
+
+  const send = () => chrome.runtime.sendMessage({
+    type: 'hidePR',
+    pr: { id: pr.id, title: pr.title, number: pr.number, repository: pr.repository },
+  });
+
+  if (reducedMotion.matches) {
+    send();
+    return;
+  }
+
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    send();
+  };
+  li.addEventListener('transitionend', e => {
+    if (e.propertyName === 'max-height') finish();
+  });
+  setTimeout(finish, HIDE_FALLBACK_MS + 50);
+  li.classList.add('is-removing');
+}
+
+function showToast(pr) {
+  const toast = document.createElement('div');
+  toast.className = 'toast';
+  toast.setAttribute('role', 'status');
+
+  const msg = document.createElement('span');
+  msg.className = 'toast-message';
+  msg.textContent = `Hidden #${pr.number} from ${pr.repository}`;
+
+  const undo = document.createElement('button');
+  undo.className = 'toast-action';
+  undo.type = 'button';
+  undo.textContent = 'Undo';
+
+  let dismissed = false;
+  const dismiss = () => {
+    if (dismissed) return;
+    dismissed = true;
+    toast.remove();
+  };
+
+  undo.addEventListener('click', () => {
+    chrome.runtime.sendMessage({ type: 'restorePR', id: pr.id });
+    dismiss();
+  });
+
+  toast.append(msg, undo);
+  els.toasts.appendChild(toast);
+  setTimeout(dismiss, TOAST_TIMEOUT_MS);
+}
+
 function renderSyncStatus() {
+  if (state.lastSyncError === 'not-signed-in') {
+    els.syncStatus.textContent = '';
+    return;
+  }
+  if (state.lastSyncError) {
+    els.syncStatus.textContent = `Sync failed`;
+    return;
+  }
   if (!state.lastSyncAt) {
-    els.syncStatus.textContent = 'Loading…';
+    els.syncStatus.textContent = isSyncing ? 'Syncing…' : '';
     return;
   }
   els.syncStatus.textContent = `Last sync: ${formatRelative(state.lastSyncAt)}`;
@@ -177,4 +288,23 @@ function formatRelative(timestamp) {
   return `${days}d ago`;
 }
 
-setInterval(renderSyncStatus, 30_000);
+function formatShortRelative(iso) {
+  if (!iso) return '';
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return '';
+  const seconds = Math.round((Date.now() - t) / 1000);
+  if (seconds < 60)   return 'now';
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60)   return `${minutes}m`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24)     return `${hours}h`;
+  const days = Math.round(hours / 24);
+  return `${days}d`;
+}
+
+setInterval(() => {
+  if (state) {
+    renderSyncStatus();
+    renderFolders();
+  }
+}, 30_000);

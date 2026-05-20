@@ -1,11 +1,12 @@
-// Options page — manages excluded repos and hidden PRs.
+// Options page — manages density, excluded repos, hidden PRs.
 
 const els = {
-  repoList:    document.getElementById('repo-list'),
-  repoEmpty:   document.getElementById('repo-empty'),
-  hiddenList:  document.getElementById('hidden-list'),
-  hiddenEmpty: document.getElementById('hidden-empty'),
-  restoreAll:  document.getElementById('btn-restore-all'),
+  densityGroup: document.getElementById('density-group'),
+  repoList:     document.getElementById('repo-list'),
+  repoEmpty:    document.getElementById('repo-empty'),
+  hiddenList:   document.getElementById('hidden-list'),
+  hiddenEmpty:  document.getElementById('hidden-empty'),
+  restoreAll:   document.getElementById('btn-restore-all'),
 };
 
 let state = null;
@@ -15,6 +16,11 @@ init();
 async function init() {
   els.restoreAll.addEventListener('click', async () => {
     await chrome.runtime.sendMessage({ type: 'restoreAllPRs' });
+  });
+  els.densityGroup.addEventListener('change', event => {
+    const value = event.target?.value;
+    if (!value) return;
+    chrome.runtime.sendMessage({ type: 'setDensity', density: value });
   });
   chrome.storage.onChanged.addListener(handleStorageChange);
   await load();
@@ -40,8 +46,16 @@ function handleStorageChange(changes, area) {
 }
 
 function render() {
+  renderDensity();
   renderRepos();
   renderHidden();
+}
+
+function renderDensity() {
+  const value = state.density ?? 'comfortable';
+  for (const input of els.densityGroup.querySelectorAll('input[type="radio"]')) {
+    input.checked = input.value === value;
+  }
 }
 
 function renderRepos() {

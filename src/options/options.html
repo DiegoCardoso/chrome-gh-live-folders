@@ -7,13 +7,45 @@
 </head>
 <body>
   <main class="container">
-    <h1>GitHub Live Folders</h1>
-    <p class="subtle">Settings &amp; filters</p>
+    <header class="page-header">
+      <h1>GitHub Live Folders</h1>
+      <p class="subtle">Appearance, filters &amp; hidden PRs</p>
+    </header>
+
+    <section class="card">
+      <header class="card-header">
+        <h2>Appearance</h2>
+        <p class="subtle">How dense should the PR list be?</p>
+      </header>
+      <div class="radio-group" id="density-group" role="radiogroup" aria-label="Density">
+        <label class="radio-row">
+          <input type="radio" name="density" value="comfortable">
+          <span class="radio-text">
+            <span class="radio-title">Comfortable</span>
+            <span class="radio-desc">Roomier rows. ~12 PRs visible.</span>
+          </span>
+        </label>
+        <label class="radio-row">
+          <input type="radio" name="density" value="compact">
+          <span class="radio-text">
+            <span class="radio-title">Compact</span>
+            <span class="radio-desc">Tight rows. ~20 PRs visible.</span>
+          </span>
+        </label>
+        <label class="radio-row">
+          <input type="radio" name="density" value="spacious">
+          <span class="radio-text">
+            <span class="radio-title">Spacious</span>
+            <span class="radio-desc">Generous spacing. ~8 PRs visible.</span>
+          </span>
+        </label>
+      </div>
+    </section>
 
     <section class="card">
       <header class="card-header">
         <h2>Excluded repositories</h2>
-        <p class="subtle">PRs from unchecked repos are hidden from the side panel. Only repos that have appeared in your recent PRs show up here.</p>
+        <p class="subtle">PRs from unchecked repos are hidden. Only repos appearing in your recent PRs show up here.</p>
       </header>
       <div id="repo-list" class="checkbox-list"></div>
       <p id="repo-empty" class="subtle empty-hint" hidden>
@@ -24,12 +56,10 @@
     <section class="card">
       <header class="card-header">
         <h2>Hidden PRs</h2>
-        <p class="subtle">PRs you've hidden from the side panel. Restore individually or all at once.</p>
+        <p class="subtle">PRs you've hidden from the side panel.</p>
       </header>
       <div id="hidden-list" class="hidden-list"></div>
-      <p id="hidden-empty" class="subtle empty-hint" hidden>
-        No hidden PRs.
-      </p>
+      <p id="hidden-empty" class="subtle empty-hint" hidden>No hidden PRs.</p>
       <div class="card-footer">
         <button id="btn-restore-all" class="secondary-btn" type="button">Restore all</button>
       </div>
