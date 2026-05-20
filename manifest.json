@@ -9,7 +9,8 @@
     "alarms",
     "cookies",
     "sidePanel",
-    "tabs"
+    "tabs",
+    "offscreen"
   ],
 
   "host_permissions": [
