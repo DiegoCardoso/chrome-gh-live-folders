@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>GitHub Live Folders — Settings</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <main class="container">
+    <h1>GitHub Live Folders</h1>
+    <p class="subtle">Settings &amp; filters</p>
+
+    <section class="card">
+      <header class="card-header">
+        <h2>Excluded repositories</h2>
+        <p class="subtle">PRs from unchecked repos are hidden from the side panel. Only repos that have appeared in your recent PRs show up here.</p>
+      </header>
+      <div id="repo-list" class="checkbox-list"></div>
+      <p id="repo-empty" class="subtle empty-hint" hidden>
+        No repositories discovered yet. Open the side panel to sync once.
+      </p>
+    </section>
+
+    <section class="card">
+      <header class="card-header">
+        <h2>Hidden PRs</h2>
+        <p class="subtle">PRs you've hidden from the side panel. Restore individually or all at once.</p>
+      </header>
+      <div id="hidden-list" class="hidden-list"></div>
+      <p id="hidden-empty" class="subtle empty-hint" hidden>
+        No hidden PRs.
+      </p>
+      <div class="card-footer">
+        <button id="btn-restore-all" class="secondary-btn" type="button">Restore all</button>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

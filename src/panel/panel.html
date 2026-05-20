@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>GitHub Live Folders</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <header class="header">
+    <div class="header-user" id="user-label">GitHub Live Folders</div>
+    <div class="header-actions">
+      <button id="btn-settings" class="icon-btn" title="Settings" aria-label="Settings">⚙</button>
+      <button id="btn-refresh" class="icon-btn" title="Refresh" aria-label="Refresh">↻</button>
+    </div>
+  </header>
+
+  <main id="main" class="main">
+    <section id="empty-state" class="empty-state" hidden>
+      <p class="empty-title">Sign in to GitHub</p>
+      <p class="empty-body">GitHub Live Folders uses your existing browser session to fetch your PRs. Sign in to continue.</p>
+      <button id="btn-sign-in" class="primary-btn">Sign in to GitHub</button>
+    </section>
+
+    <section id="error-state" class="error-state" hidden>
+      <p id="error-message"></p>
+    </section>
+
+    <ul id="folders" class="folders">
+      <li class="folder" data-folder="authored">
+        <button class="folder-header" type="button">
+          <span class="folder-chevron" aria-hidden="true">▾</span>
+          <span class="folder-icon" aria-hidden="true">📁</span>
+          <span class="folder-name">PRs I Created</span>
+          <span class="folder-count" data-count></span>
+        </button>
+        <ul class="folder-items" data-items></ul>
+      </li>
+      <li class="folder" data-folder="reviewRequested">
+        <button class="folder-header" type="button">
+          <span class="folder-chevron" aria-hidden="true">▾</span>
+          <span class="folder-icon" aria-hidden="true">📁</span>
+          <span class="folder-name">Review Requests</span>
+          <span class="folder-count" data-count></span>
+        </button>
+        <ul class="folder-items" data-items></ul>
+      </li>
+      <li class="folder" data-folder="reviewed">
+        <button class="folder-header" type="button">
+          <span class="folder-chevron" aria-hidden="true">▾</span>
+          <span class="folder-icon" aria-hidden="true">📁</span>
+          <span class="folder-name">PRs I Reviewed</span>
+          <span class="folder-count" data-count></span>
+        </button>
+        <ul class="folder-items" data-items></ul>
+      </li>
+    </ul>
+  </main>
+
+  <footer class="footer">
+    <span id="sync-status">Loading…</span>
+  </footer>
+
+  <template id="pr-item-template">
+    <li class="pr">
+      <a class="pr-link" target="_blank" rel="noreferrer noopener">
+        <span class="pr-status" aria-hidden="true"></span>
+        <span class="pr-body">
+          <span class="pr-title"></span>
+          <span class="pr-meta">
+            <span class="pr-repo"></span>
+            <span class="pr-number"></span>
+          </span>
+        </span>
+      </a>
+      <button class="pr-hide" type="button" title="Hide this PR" aria-label="Hide">×</button>
+    </li>
+  </template>
+
+  <script type="module" src="panel.js"></script>
+</body>
+</html>
