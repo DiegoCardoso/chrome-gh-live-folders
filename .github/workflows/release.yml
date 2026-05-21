@@ -1,0 +1,48 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify tag matches manifest version
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          MANIFEST_VERSION=$(jq -r .version manifest.json)
+          if [ "$TAG" != "$MANIFEST_VERSION" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} (=> ${TAG}) does not match manifest.json version (${MANIFEST_VERSION})."
+            echo "Bump manifest.json to ${TAG}, commit, then re-tag."
+            exit 1
+          fi
+
+      - name: Build release zip
+        id: build
+        run: |
+          VERSION=$(jq -r .version manifest.json)
+          NAME="github-live-folders-${VERSION}"
+          mkdir -p "dist/${NAME}"
+          cp -R manifest.json README.md src public "dist/${NAME}/"
+          (cd dist && zip -r "${NAME}.zip" "${NAME}")
+          echo "zip_path=dist/${NAME}.zip" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "${{ steps.build.outputs.zip_path }}" \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes

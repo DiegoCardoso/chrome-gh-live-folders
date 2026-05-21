@@ -4,7 +4,16 @@ Arc-style live folders for GitHub Pull Requests and assigned Issues in Chromium-
 
 Like Arc's and Zen-native's live folders, this extension uses your **existing browser session** to talk to GitHub — no token, no OAuth, no settings to fill in. As long as you're signed into github.com in the browser, your PRs and assigned issues show up.
 
-## Install (unpacked)
+## Install (download a release)
+
+1. Grab the latest zip from the [Releases page](https://github.com/DiegoCardoso/chrome-gh-live-folders/releases/latest) — `github-live-folders-<version>.zip`.
+2. Unzip it. You'll get a `github-live-folders-<version>/` folder.
+3. Open `chrome://extensions/` (or `helium://extensions/`).
+4. Toggle **Developer mode** on (top right).
+5. Click **Load unpacked** and select the unzipped folder.
+6. Pin the extension icon in the toolbar and click it — the side panel opens.
+
+## Install (clone for development)
 
 1. Clone this repo.
 2. Open `chrome://extensions/` (or `helium://extensions/`).
