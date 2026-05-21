@@ -1,6 +1,6 @@
 # GitHub Live Folders (Chrome)
 
-Arc-style live folders for GitHub Pull Requests and assigned Issues in Chromium-based browsers (Helium, Chrome, Edge, Brave, etc.). Companion to the `zen-plugin` project which ships the same feature for Zen / Firefox.
+Arc-style live folders for GitHub Pull Requests and assigned Issues in Chromium-based browsers (Helium, Chrome, Edge, Brave, etc.).
 
 Like Arc's and Zen-native's live folders, this extension uses your **existing browser session** to talk to GitHub — no token, no OAuth, no settings to fill in. As long as you're signed into github.com in the browser, your PRs and assigned issues show up.
 
